@@ -10,6 +10,20 @@ export class InvalidJobNameError extends Error {
   }
 }
 
+export class JobNotFoundError extends Error {
+  constructor() {
+    super("Job not found.");
+    this.name = "JobNotFoundError";
+  }
+}
+
+export class JobRetryNotAllowedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JobRetryNotAllowedError";
+  }
+}
+
 /**
  * Coordinates job lifecycle actions between API handlers and infrastructure.
  *
@@ -31,22 +45,31 @@ export class JobService {
       throw new InvalidJobNameError();
     }
 
-    // New jobs always start queued per brief requirements.
-    const job: Job = {
-      id: randomUUID(),
-      name: normalizedName,
-      status: "queued",
-      createdAt: new Date().toISOString(),
-    };
+    const job = await this.createQueuedJob(normalizedName);
+    return job;
+  }
 
-    await this.repository.create(job);
+  async retryJob(id: string): Promise<Job> {
+    const existing = await this.repository.getById(id);
+    if (!existing) {
+      throw new JobNotFoundError();
+    }
 
-    // Kick off background work without delaying API response.
-    setImmediate(() => {
-      void this.processor.process(job.id);
+    if (existing.status !== "failed") {
+      throw new JobRetryNotAllowedError("Only failed jobs can be retried.");
+    }
+
+    if (existing.retryUsed) {
+      throw new JobRetryNotAllowedError("Retry already used for this job.");
+    }
+
+    const retriedJob = await this.createQueuedJob(existing.name);
+    await this.repository.update(existing.id, {
+      retryUsed: true,
+      retriedByJobId: retriedJob.id,
     });
 
-    return job;
+    return retriedJob;
   }
 
   getJobs(): Promise<Job[]> {
@@ -55,6 +78,27 @@ export class JobService {
 
   getJobById(id: string): Promise<Job | undefined> {
     return this.repository.getById(id);
+  }
+
+  clearJobs(): Promise<void> {
+    return this.repository.clear();
+  }
+
+  private async createQueuedJob(name: string): Promise<Job> {
+    const job: Job = {
+      id: randomUUID(),
+      name,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+    };
+
+    await this.repository.create(job);
+    // Kick off background work without delaying API response.
+    setImmediate(() => {
+      void this.processor.process(job.id);
+    });
+
+    return job;
   }
 }
 

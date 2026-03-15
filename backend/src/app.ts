@@ -1,6 +1,11 @@
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { InvalidJobNameError, JobService } from "./services/jobService";
+import {
+  InvalidJobNameError,
+  JobNotFoundError,
+  JobRetryNotAllowedError,
+  JobService,
+} from "./services/jobService";
 
 export const createApp = (jobService: JobService) => {
   const app = express();
@@ -33,6 +38,41 @@ export const createApp = (jobService: JobService) => {
       const jobs = await jobService.getJobs();
       response.status(200).json(jobs);
     } catch {
+      response.status(500).json({ message: "Unexpected server error." });
+    }
+  });
+
+  app.delete("/jobs", async (_request: Request, response: Response) => {
+    try {
+      await jobService.clearJobs();
+      response.status(200).json({ message: "All jobs cleared." });
+    } catch {
+      response.status(500).json({ message: "Unexpected server error." });
+    }
+  });
+
+  app.post("/jobs/:id/retry", async (request: Request, response: Response) => {
+    try {
+      const rawId = request.params.id;
+      const jobId = Array.isArray(rawId) ? rawId[0]?.trim() : rawId?.trim();
+      if (!jobId) {
+        response.status(404).json({ message: "Job not found." });
+        return;
+      }
+
+      const retriedJob = await jobService.retryJob(jobId);
+      response.status(201).json(retriedJob);
+    } catch (error) {
+      if (error instanceof JobNotFoundError) {
+        response.status(404).json({ message: error.message });
+        return;
+      }
+
+      if (error instanceof JobRetryNotAllowedError) {
+        response.status(409).json({ message: error.message });
+        return;
+      }
+
       response.status(500).json({ message: "Unexpected server error." });
     }
   });

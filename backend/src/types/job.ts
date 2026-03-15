@@ -10,4 +10,6 @@ export interface Job {
   startedAt?: string
   finishedAt?: string
   error?: string
+  retryUsed?: boolean
+  retriedByJobId?: string
 }

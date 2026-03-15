@@ -66,5 +66,55 @@ describe("Jobs API", () => {
     expect(parsed.jobs.length).toBe(1);
     expect(parsed.jobs[0]?.name).toBe("Persist me");
   });
+
+  it("DELETE /jobs clears all jobs", async () => {
+    await request(app).post("/jobs").send({ name: "Clear me 1" });
+    await request(app).post("/jobs").send({ name: "Clear me 2" });
+
+    const clearResponse = await request(app).delete("/jobs");
+    expect(clearResponse.status).toBe(200);
+    expect(clearResponse.body).toMatchObject({ message: "All jobs cleared." });
+
+    const listResponse = await request(app).get("/jobs");
+    expect(listResponse.status).toBe(200);
+    expect(listResponse.body).toEqual([]);
+  });
+
+  it("POST /jobs/:id/retry creates a new queued job and marks original as retried", async () => {
+    const created = await request(app).post("/jobs").send({ name: "Retry me" });
+    await repository.update(created.body.id, {
+      status: "failed",
+      finishedAt: new Date().toISOString(),
+      error: "Simulated processing error.",
+    });
+
+    const retryResponse = await request(app).post(`/jobs/${created.body.id}/retry`);
+    expect(retryResponse.status).toBe(201);
+    expect(retryResponse.body).toMatchObject({
+      name: "Retry me",
+      status: "queued",
+    });
+    expect(retryResponse.body.id).not.toBe(created.body.id);
+
+    const original = await repository.getById(created.body.id);
+    expect(original?.retryUsed).toBe(true);
+    expect(original?.retriedByJobId).toBe(retryResponse.body.id);
+  });
+
+  it("POST /jobs/:id/retry rejects retry when already used", async () => {
+    const created = await request(app).post("/jobs").send({ name: "Retry once" });
+    await repository.update(created.body.id, {
+      status: "failed",
+      finishedAt: new Date().toISOString(),
+      error: "Simulated processing error.",
+      retryUsed: true,
+    });
+
+    const retryResponse = await request(app).post(`/jobs/${created.body.id}/retry`);
+    expect(retryResponse.status).toBe(409);
+    expect(retryResponse.body).toMatchObject({
+      message: "Retry already used for this job.",
+    });
+  });
 });
 
